@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Does a change leave a machine without a name that it loads? A trial, by hand only: it runs on no pull request by itself, and it blocks nothing.
+# fast/names.py reads the Lisp as text and points at machines; ctil loads those (at most three) with the change, and what is red there again
+# at the base. The run is red only when a machine is red with the change (two times) and green without it. All else is green, with the word undecided
+# in the summary where there was no answer. When the names check has nothing to ask, ctil is not even fetched.
+# It does not see: two pull requests that break only together, what is only slow or takes all memory, and what is no missing name.
+name: fast
+run-name: "fast: ${{ inputs.pr && format('#{0}', inputs.pr) || inputs.head }} (${{ inputs.tag }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'a pull request of xspe, merged into main as it is now'
+        default: ''
+      base:
+        description: 'without pr: the commit before the change, all 40 letters'
+        default: ''
+      head:
+        description: 'without pr: the commit with it, all 40 letters'
+        default: ''
+      tag:
+        description: 'a word that the caller finds this run by'
+        default: 'by hand'
+
+permissions:
+  contents: read
+
+jobs:
+  change:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      red: ${{ steps.head.outputs.red }}
+      base: ${{ steps.sum.outputs.base }}
+    steps:
+      # before anything of the change runs: how long this run waited for a machine
+      - name: The wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          a=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .run_started_at) || a=
+          [ -z "$a" ] || echo "waited $(( $(date +%s) - $(date -d "$a" +%s) )) s for a machine" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: scarletnx/xspe
+          ref: main
+          fetch-depth: 0
+          filter: "blob:none"
+          persist-credentials: false
+      - name: The change
+        id: sum
+        env:
+          PR: ${{ inputs.pr }}
+          BASE: ${{ inputs.base }}
+          HEAD: ${{ inputs.head }}
+        run: |
+          case "$PR" in *[!0-9]*) exit 2;; esac; case "$BASE$HEAD" in *[!0-9a-f]*) exit 2;; esac
+          git config user.name xspe-ci && git config user.email xspe-ci@localhost
+          if [ -n "$PR" ]; then
+            BASE=$(git rev-parse HEAD); git fetch -q origin "pull/$PR/head"; echo "#$PR at $(git rev-parse --short=9 FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
+            if ! git merge -q --no-edit -m "sum: $PR" FETCH_HEAD; then echo "It conflicts with main, so nothing was checked." >> "$GITHUB_STEP_SUMMARY"; git merge --abort; exit 0; fi
+            HEAD=$(git rev-parse HEAD)
+          else
+            for c in "$BASE" "$HEAD"; do [ ${#c} = 40 ] || exit 2; git cat-file -e "$c^{commit}" 2> /dev/null || git fetch -q origin "$c"; done
+          fi
+          echo "base $(git rev-parse --short=9 "$BASE")" >> "$GITHUB_STEP_SUMMARY"; { echo "base=$BASE"; echo "head=$HEAD"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: .ci
+          persist-credentials: false
+      # what each file defines and uses, and what each machine loads, by the hashes of what they were read from
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: names-work
+          key: names1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: names1-
+      - name: names
+        id: names
+        if: steps.sum.outputs.head
+        env:
+          BASE: ${{ steps.sum.outputs.base }}
+          HEAD: ${{ steps.sum.outputs.head }}
+        run: python3 .ci/fast/fast.py names . names-work "$BASE" "$HEAD"
+      - if: steps.names.outputs.changed
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: names-work
+          key: names1-${{ github.run_id }}-${{ github.run_attempt }}
+      # a change that ctil itself does not build with is for other tests: undecided here
+      - if: steps.names.outputs.flagged
+        continue-on-error: true
+        uses: ./.ci/.github/actions/ctil
+      - name: with the change
+        id: head
+        if: steps.names.outputs.flagged
+        run: python3 .ci/fast/fast.py head . ctil-bin/ctil
+      - name: The time
+        if: always()
+        run: echo "$(( $(date +%s) - START )) s of work" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  base:
+    needs: change
+    if: needs.change.outputs.red
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: scarletnx/xspe
+          ref: ${{ needs.change.outputs.base }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: .ci
+          persist-credentials: false
+      - continue-on-error: true
+        uses: ./.ci/.github/actions/ctil
+      - name: without the change
+        env:
+          RED: ${{ needs.change.outputs.red }}
+        run: python3 .ci/fast/fast.py base . ctil-bin/ctil "$RED"
