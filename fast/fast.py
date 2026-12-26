@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """fast.py: the fast check of a change (fast.yml). The names check points at machines, ctil decides, and only what the base does not have counts.
+ fast.py seed  REPO WORK COMMIT      main alone: reads all of it and keeps it for the others, a few minutes
   fast.py names REPO WORK BASE HEAD   which machines to load; writes plan.json, and flagged= for the workflow
   fast.py head  REPO CTIL             loads them; red= holds those that ctil refuses two times
   fast.py base  REPO CTIL RED         loads the red ones at the base: exit 1 only for a machine that is green there
@@ -8,7 +9,7 @@ What is not certain (a timeout, a tool that breaks) is said as undecided and is 
 import collections, json, os, pathlib, pickle, re, signal, statistics, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).resolve().parent
-MACHINES, LIMIT = 3, 60      # the most machines a change loads, and the seconds one may take
+MACHINES, LIMIT = 3, 90      # the most machines a change loads, and the seconds one may take (the timetable of the landings is of busier machines)
 
 def say(s):
     print(s, flush=True); f = os.environ.get('GITHUB_STEP_SUMMARY')
@@ -22,8 +23,8 @@ def pick(new, secs):
     mid = statistics.median(secs.values()); left = [set(c) for c in new.values()]; out = []
     while left and len(out) < MACHINES:
         n = collections.Counter(c for s in left for c in s)
-        c = min(sorted(n), key=lambda c: (secs.get(c, mid) > LIMIT, secs.get(c, mid) / n[c]))
-        if secs.get(c, mid) > LIMIT: break                  # the run before landing has it
+        c = min(sorted(n), key=lambda c: (secs.get(c, mid) > 2 * LIMIT, secs.get(c, mid) / n[c]))
+        if secs.get(c, mid) > 2 * LIMIT: break                  # the run before landing has it
         out.append(c); left = [s for s in left if c not in s]
     return out, len(left)
 
@@ -39,18 +40,23 @@ def trim(work, keep):
     for c in work.glob('cases-*.json'):
         if c.stem[6:] not in keep[1]: c.unlink()
 
-def stamp(work): return {p.name: p.stat().st_mtime_ns for p in work.iterdir() if p.is_file()} if work.exists() else {}
+def seed_(repo, work, rev):
+    sys.path.insert(0, str(HERE)); import names
+    work = pathlib.Path(work).resolve(); t = time.time(); subprocess.run(['git', '-C', repo, 'checkout', '-q', '-f', '--detach', rev], check=True)
+    b = names.blobs(repo, rev); k = work / f'cases-{b[1]}.json'
+    if k.exists() and not (work / 'seen.json').exists(): k.unlink()
+    _, T, read, _ = names.run(repo, work, rev, rev); trim(work, (set(b[0].values()), {b[1]}))
+    say(f'main kept for the others in {time.time() - t:.0f} s'); print(T, read)
 def names_(repo, work, base, head):
     sys.path.insert(0, str(HERE)); import names
-    work = pathlib.Path(work).resolve(); had = stamp(work); t = time.time()
+    work = pathlib.Path(work).resolve(); t = time.time()
+    if not (work / 'seen.json').exists(): say('undecided: nothing is kept of main yet, start a run without pr and head first'); put('flagged', ''); return
     for r in (base, head): subprocess.run(['git', '-C', repo, 'checkout', '-q', '-f', '--detach', r], check=True)   # brings all files at once
-    new, T, read, _ = names.run(repo, work, base, head); subprocess.run(['git', '-C', repo, 'checkout', '-q', '-f', '--detach', head], check=True)
-    b, h = names.blobs(repo, base), names.blobs(repo, head); trim(work, (set(b[0].values()) | set(h[0].values()), {b[1], h[1]}))
-    put('changed', '1' if stamp(work) != had else '')
+    T0 = time.time() - t; new, T, read, some = names.fast(repo, work, base, head, os.cpu_count())
     secs = json.loads((HERE / 'case-secs.json').read_text()); cases, left = pick(new, secs)
-    print({k: round(v, 1) for k, v in T.items()}, 'files read', read)
+    print({'checkout': round(T0, 1), **{k: round(v, 1) for k, v in T.items()}}, 'files read', read)
     for (k, x, f), cs in sorted(new.items())[:60]: print(f'  {k} {x} {f} [{len(cs)}] {" ".join(cs[:3])}')
-    say(f'names: {len(new)} to look at in {time.time() - t:.0f} s' + (f'; ctil loads {" ".join(cases)}' if cases else '') + (f'; {left} left to the run before landing' if left else ''))
+    say(f'names: {len(new)} to look at, {some} machine cases reached, in {time.time() - t:.0f} s' + (f'; ctil loads {" ".join(cases)}' if cases else '') + (f'; {left} left to the run before landing' if left else ''))
     pathlib.Path('plan.json').write_text(json.dumps(cases)); put('flagged', '1' if cases else '')
 
 def load(repo, ctil, case):
@@ -87,4 +93,4 @@ def base_(repo, ctil, red):
         elif v == 'red': say(f'{c}: red without the change too, so not by it.')
         else: say(f'{c}: undecided, the base gave no answer ({why}).')
     sys.exit(1 if bad else 0)
-if __name__ == '__main__': {'names': names_, 'head': head_, 'base': base_}[sys.argv[1]](*sys.argv[2:])
+if __name__ == '__main__': {'seed': seed_, 'names': names_, 'head': head_, 'base': base_}[sys.argv[1]](*sys.argv[2:])

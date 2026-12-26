@@ -39,8 +39,8 @@ A trial (2026-12-22): the light check of every machine of `scarletnx/xspe` on Gi
   through ctil's run cache, so a run does only the cases that load something that changed.
 - `fast.yml`: a trial of a fast check for one change. `fast/names.py` reads the Lisp as text and points at machines that load a name nobody defines there; ctil
   then loads at most three of them, and the run is red only when one is red with the change and green without it. A timeout is undecided, never red. By hand:
-  `gh workflow run fast.yml -f pr=5239 -f tag=x`, or `-f base=<commit> -f head=<commit>`. Before it ever runs on pull requests by itself: save `names1-*`
-  from runs of main only, as those files are pickles.
+  `gh workflow run fast.yml -f pr=5239 -f tag=x`, or `-f base=<commit> -f head=<commit>`. Without either it
+  reads main and keeps that for the others, which is the only run that writes the cache.
 - `windows.yml`: one lowered library test on a Windows machine (`lib-list.py` finds its files), and `win32.c` compiled for Windows 98 SE.
   By hand: `gh workflow run windows.yml -f sha=<commit> -f tag=x`.
 - `mac.yml`: a kit built on a Mac (Apple Silicon) at one commit, and the tests of Metal and AIR that only a Mac can run. Its GPU is the one

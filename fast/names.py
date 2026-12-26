@@ -176,8 +176,56 @@ def resolve_all(repo, rev, key, work, jobs=10):
         return [f'{c[0]}:{c[1]}', [x for x in r[1] if not x.startswith('/') and os.path.basename(x) not in c[2]], r[2]]
     with ThreadPoolExecutor(jobs) as p: out = list(p.map(one, cs))
     f.write_text(json.dumps(out)); resolve_all.made = made[0]
+    # what each case loaded and read at this commit: with it, fast_lists asks cmake only for the cases that a change can reach
+    seen = [dict(case=o[0], card=c[1], machine=c[0], out=sorted(c[2]), files=o[1], deps=(kept.get((sk, c[0], c[1], False)) or [({}, None)])[-1][0]) for c, o in zip(cs, out)]
+    (work / 'seen.json').write_text(json.dumps(seen))
     if made[0]: kf.write_bytes(pickle.dumps(kept, 5))
     return out
+
+def reached(repo, base, head, work):
+    """the cases, as main knew them (seen.json), that a file of the change reaches; and whether the change touches what lists are made from. What
+    main did not know yet, a new machine say, is not looked at: the run before landing has it"""
+    ch = set(git(repo, 'diff', '--name-only', '--no-renames', base, head, '--', 'src', 'cmake', 'tools').splitlines())
+    lisp = {f for f in ch if f.endswith('.lisp')}; build = {f for f in ch if f.endswith(('.cmake', 'CMakeLists.txt'))}
+    return [c for c in json.loads((work / 'seen.json').read_text()) if lisp & set(c['files']) or build & set(c['deps'])], bool(build or 'tools/ci/check-machines.py' in ch)
+def lists_of(repo, rev, some, work, jobs):
+    """the files of these cases at REV, which is checked out; cmake is asked only when a file that it read has changed since main was"""
+    git(repo, 'checkout', '-q', '-f', '--detach', rev); W = pathlib.Path(repo).resolve(); tree = {}
+    for l in git(repo, 'ls-tree', '-r', rev, 'src', 'cmake', 'tools').splitlines():
+        meta, path = l.split('\t', 1); tree[path] = meta.split()[2]
+    s = importlib.util.spec_from_file_location('cm', W / 'tools/ci/check-machines.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+    b = (work / 'rw').resolve(); b.mkdir(exist_ok=True); sc = b / 'r.cmake'; sc.write_text(m.RESOLVE_CMAKE)
+    def one(c):
+        if c['deps'] and all(tree.get(p) == h for p, h in c['deps'].items()): return [c['case'], c['files'], '']
+        d = b / re.sub(r'\W', '_', c['case']); d.mkdir(exist_ok=True)
+        try: a = m.resolve(W, 'cmake', d, sc, c['machine'], c['card'], 60)
+        except subprocess.TimeoutExpired: return None
+        fs = [os.path.relpath(x, W) if str(x).startswith(str(W)) else x for x in a[1]]
+        return [c['case'], [x for x in fs if not x.startswith('/') and os.path.basename(x) not in c['out']], a[2][:300]]
+    with ThreadPoolExecutor(jobs) as p: return [x for x in p.map(one, some) if x]
+def newer(fb, cb, fh, ch):
+    """{finding: cases} of the change that the base does not have, in cases that the base has"""
+    new = {}; have = {c[0] for c in cb if not c[2]}
+    for k, m in fh.items():
+        old = {c[0] for i, c in enumerate(cb) if fb.get(k, 0) >> i & 1}
+        cs = [c[0] for i, c in enumerate(ch) if m >> i & 1 and c[0] not in old and c[0] in have]
+        if cs: new[k] = cs
+    return new
+def fast(repo, work, base, head, jobs):
+    """what the change leaves undefined where it reaches; (findings, times)"""
+    work = pathlib.Path(work).resolve(); T = {}; t = time.time(); B, H = blobs(repo, base), blobs(repo, head)
+    sums = pickle.loads((work / f'sums-{VERSION}.pickle').read_bytes()); need = sorted((set(B[0].values()) | set(H[0].values())) - set(sums))
+    if need: sums.update(job((repo, need, None)))
+    T['read'] = time.time() - t; t = time.time(); some, build = reached(repo, base, head, work); ch = lists_of(repo, head, some, work, jobs)
+    # first against the base's files in main's lists, or its own when no list can differ: asks cmake nothing
+    cb = [[c['case'], c['files'], ''] for c in some] if build else ch
+    fh = findings(H[0], sums, ch); new = newer(findings(B[0], sums, known(cb, B[0])), cb, fh, ch)
+    if new and build:                                       # then surely, for the cases that say something
+        say = {c for cs in new.values() for c in cs}; cb = lists_of(repo, base, [c for c in some if c['case'] in say], work, jobs)
+        new = newer(findings(B[0], sums, cb), cb, fh, ch)
+    git(repo, 'checkout', '-q', '-f', '--detach', head); T['compare'] = time.time() - t
+    return new, T, len(need), len(some)
+def known(cases, files): return [[n, [f for f in fs if f in files or not f.endswith('.lisp')], why] for n, fs, why in cases]
 
 def findings(files, sums, cases):
     """{(kind, name, file): mask of cases}"""
@@ -269,7 +317,7 @@ def findings(files, sums, cases):
                     if mask[f] & mask[g]: out['twice', '::'.join(k), f'{f} {g}'] = mask[f] & mask[g]
     return out
 
-def run(repo, work, base, head, verbose=True):
+def run(repo, work, base, head):
     work = pathlib.Path(work).resolve(); work.mkdir(exist_ok=True, parents=True); T = {}; t = time.time()
     B, H = blobs(repo, base), blobs(repo, head)
     cf = work / f'sums-{VERSION}.pickle'; sums = pickle.loads(cf.read_bytes()) if cf.exists() else {}
@@ -281,7 +329,7 @@ def run(repo, work, base, head, verbose=True):
     T['read'] = time.time() - t; t = time.time()
     cb, ch = resolve_all(repo, base, B[1], work), resolve_all(repo, head, H[1], work); T['lists'] = time.time() - t; t = time.time()
     fb, fh = findings(B[0], sums, cb), findings(H[0], sums, ch); T['compare'] = time.time() - t
-    nb = {c[0]: i for i, c in enumerate(cb)}; new = {}
+    new = {}
     for k, m in fh.items():
         old = {cb[i][0] for i in range(len(cb)) if fb.get(k, 0) >> i & 1}
         cs = [c[0] for i, c in enumerate(ch) if m >> i & 1 and c[0] not in old]

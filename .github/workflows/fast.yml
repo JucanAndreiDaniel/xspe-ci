@@ -3,9 +3,11 @@
 # fast/names.py reads the Lisp as text and points at machines; ctil loads those (at most three) with the change, and what is red there again
 # at the base. The run is red only when a machine is red with the change (two times) and green without it. All else is green, with the word undecided
 # in the summary where there was no answer. When the names check has nothing to ask, ctil is not even fetched.
+# A run without pr, base and head reads main alone and keeps it (what each file defines, what each machine loads): the others ask cmake only for
+# the machines that their change reaches. Start one now and then; an old one costs time and misses, never a false alarm.
 # It does not see: two pull requests that break only together, what is only slow or takes all memory, and what is no missing name.
 name: fast
-run-name: "fast: ${{ inputs.pr && format('#{0}', inputs.pr) || inputs.head }} (${{ inputs.tag }})"
+run-name: "fast: ${{ inputs.pr && format('#{0}', inputs.pr) || inputs.head || 'main, kept' }} (${{ inputs.tag }})"
 
 on:
   workflow_dispatch:
@@ -59,6 +61,7 @@ jobs:
         run: |
           case "$PR" in *[!0-9]*) exit 2;; esac; case "$BASE$HEAD" in *[!0-9a-f]*) exit 2;; esac
           git config user.name xspe-ci && git config user.email xspe-ci@localhost
+          if [ -z "$PR$BASE$HEAD" ]; then { echo seed=1; echo "head=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ -n "$PR" ]; then
             BASE=$(git rev-parse HEAD); git fetch -q origin "pull/$PR/head"; echo "#$PR at $(git rev-parse --short=9 FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
             if ! git merge -q --no-edit -m "sum: $PR" FETCH_HEAD; then echo "It conflicts with main, so nothing was checked." >> "$GITHUB_STEP_SUMMARY"; git merge --abort; exit 0; fi
@@ -75,20 +78,26 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: names-work
-          key: names1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: names1-
+          key: names2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: names2-
       - name: names
         id: names
-        if: steps.sum.outputs.head
+        if: steps.sum.outputs.head != '' && !steps.sum.outputs.seed
         env:
           BASE: ${{ steps.sum.outputs.base }}
           HEAD: ${{ steps.sum.outputs.head }}
         run: python3 .ci/fast/fast.py names . names-work "$BASE" "$HEAD"
-      - if: steps.names.outputs.changed
+      # only a run of main alone keeps anything: a change never writes what other runs read
+      - name: main, kept for the others
+        if: steps.sum.outputs.seed
+        env:
+          HEAD: ${{ steps.sum.outputs.head }}
+        run: python3 .ci/fast/fast.py seed . names-work "$HEAD"
+      - if: steps.sum.outputs.seed
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: names-work
-          key: names1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: names2-${{ github.run_id }}-${{ github.run_attempt }}
       # a change that ctil itself does not build with is for other tests: undecided here
       - if: steps.names.outputs.flagged
         continue-on-error: true
