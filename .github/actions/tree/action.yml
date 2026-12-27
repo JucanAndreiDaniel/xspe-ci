@@ -4,6 +4,11 @@ name: tree
 description: a configured build tree of xspe for its tests
 inputs:
   machine: { description: 'XSPE_MACHINE', default: ps3 }
+  ref-tag: { description: 'commit or ref tag for the ccache key (main, or short sha)', default: main }
+outputs:
+  ccache-key:
+    description: 'cache key for saving ~/tree/cc (per compiler, -march, ref)'
+    value: ${{ steps.key.outputs.cc_key }}
 runs:
   using: composite
   steps:
@@ -38,10 +43,20 @@ runs:
         echo "the programs: $((SECONDS - t)) s"
     - id: key
       shell: bash
-      env: { MACHINE: "${{ inputs.machine }}" }
+      env:
+        MACHINE: "${{ inputs.machine }}"
+        REF_TAG: "${{ inputs.ref-tag }}"
       run: |
         keep=$(sh .ci/tree-key.sh "$MACHINE")
+        cc_ver=$(/usr/lib/llvm-23/bin/clang --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1 || echo unknown)
+        march=${XSPE_CI_MARCH:-x86-64-v3}
+        tag=$(printf '%s' "${REF_TAG:-main}" | cut -c1-12 | tr -c 'a-zA-Z0-9._-' _)
+        cc_base="tree-ccache1-clang${cc_ver}-${march}-"
         { echo "keep=$keep"; echo "ctil=${keep%-*}-"; echo "any=${keep%-*-*}-"
+          echo "cc_base=${cc_base}"
+          echo "cc_main=${cc_base}main-"
+          echo "cc_ref=${cc_base}${tag}-"
+          echo "cc_key=${cc_base}${tag}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "deps=tree-deps1-$(cat cpmfile.json cmake/ffmpeg.cmake cmake/deps_cache.cmake | sha256sum | cut -c1-32)"; } >> "$GITHUB_OUTPUT"
     # actions/cache v6.1.0
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -50,11 +65,10 @@ runs:
           ~/tree/cpm
           ~/tree/deps
         key: ${{ steps.key.outputs.deps }}
-    # what main's build made (tree.yml): compiled files, ctil's runs, searches; each is taken only by the digest of all that it is made from
+    # what main's build made (tree.yml): ctil's runs and searches; each is taken only by the digest of all that it is made from
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
-          ~/tree/cc
           ~/tree/runs
           ~/tree/search
         key: ${{ steps.key.outputs.keep }}-done
@@ -62,6 +76,15 @@ runs:
           ${{ steps.key.outputs.keep }}-
           ${{ steps.key.outputs.ctil }}
           ${{ steps.key.outputs.any }}
+    # ccache per compiler and -march, independent of runs/search so feature branches and repeat runs reuse compiled objects
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/tree/cc
+        key: ${{ steps.key.outputs.cc_key }}
+        restore-keys: |
+          ${{ steps.key.outputs.cc_ref }}
+          ${{ steps.key.outputs.cc_main }}
+          ${{ steps.key.outputs.cc_base }}
     - shell: bash
       env: { MACHINE: "${{ inputs.machine }}" }
       run: bash .ci/tree.sh "$MACHINE"

@@ -44,10 +44,13 @@ jobs:
       # actions/cache v6.1.0
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: have
-        with: { path: "~/tree/cc\n~/tree/runs\n~/tree/search", key: "${{ steps.key.outputs.keep }}-done", lookup-only: true }
+        with: { path: "~/tree/runs\n~/tree/search", key: "${{ steps.key.outputs.keep }}-done", lookup-only: true }
       - if: steps.have.outputs.cache-hit != 'true'
+        id: tree
         uses: ./.ci/.github/actions/tree
-        with: { machine: "${{ matrix.machine }}" }
+        with:
+          machine: "${{ matrix.machine }}"
+          ref-tag: main
       - if: steps.have.outputs.cache-hit != 'true'
         id: made
         run: |
@@ -61,6 +64,9 @@ jobs:
           du -sm ~/tree/*
       - if: steps.have.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with: { path: "~/tree/cc\n~/tree/runs\n~/tree/search", key: "${{ steps.key.outputs.keep }}-${{ steps.made.outputs.name }}" }
+        with: { path: "~/tree/runs\n~/tree/search", key: "${{ steps.key.outputs.keep }}-${{ steps.made.outputs.name }}" }
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with: { path: "~/tree/cc", key: "${{ steps.tree.outputs.ccache-key }}" }
       - if: steps.made.outputs.code == '1'
         run: echo "a search of main does not pass; what ran is kept"; exit 1

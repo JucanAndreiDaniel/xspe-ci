@@ -101,7 +101,17 @@ for x in names:
         res[x] = ['timeout' if words.startswith('Timeout') else 'fail', secs.get(x, 0.0), words[-3500:], got]
 extra = {x: secs.get(x, 0.0) for x in states if x not in res}  # the fixtures' setups, which nobody named
 cpu = next((l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name')), '?')
-json.dump({'cpu': cpu, 'cpus': n, 'tests': res, 'setups': extra, 'built': built}, open(a.out, 'w'))
+cc_stats = {}
+cc_dir = os.path.expanduser('~/tree/cc')
+if os.path.isdir(cc_dir):
+    r = subprocess.run(['ccache', '--print-stats'], env={**os.environ, 'CCACHE_DIR': cc_dir}, capture_output=True, text=True)
+    if r.returncode == 0:
+        for l in r.stdout.splitlines():
+            if '\t' in l:
+                k, v = l.split('\t', 1)
+                if k in ('direct_cache_hit', 'preprocessed_cache_hit', 'cache_miss', 'cache_size_kibibyte'):
+                    cc_stats[k] = int(v) if v.isdigit() else v
+json.dump({'cpu': cpu, 'cpus': n, 'tests': res, 'setups': extra, 'built': built, 'ccache': cc_stats}, open(a.out, 'w'))
 if job.get('reads'):
     r = rt.at.Reads(tree.build)
     r.load()
