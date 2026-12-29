@@ -17,18 +17,32 @@ if [ ${#pkgs[@]} -gt 0 ]; then
   sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}" > apt.log 2>&1 || { tail -5 apt.log; exit 1; }
 fi
 K=$HOME/kit; mkdir -p "$K/search"; t=$SECONDS
-cmake -S . -B kit-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DXSPE_MACHINE="$machine" -DXSPE_MODE="$mode" \
-  -DXSPE_CPU_MODEL=x86-64-v3 "-DXSPE_NATIVE_CFLAGS=-march=x86-64-v3;-mtune=generic" -DXSPE_VK_LIMITS=spec -DXSPE_WITH_SDL3=OFF \
-  -DXSPE_CTIL_GPU_BACKENDS=none -DXSPE_CTIL_WORKERS="$(nproc)" -DXSPE_KIT_PARTS=1 -DXSPE_KIT_LTO=OFF -DXSPE_CTIL_CACHE=OFF \
-  -DXSPE_SEARCH_CACHE="$K/search" -DXSPE_SEARCH_CACHE_MAX=600 > configure.log 2>&1 || { tail -60 configure.log; exit 1; }
-grep -iE 'plan set|the plan searches' configure.log
+configure() {
+  cmake -S . -B kit-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DXSPE_MACHINE="$machine" -DXSPE_MODE="$mode" \
+    -DXSPE_CPU_MODEL=x86-64-v3 "-DXSPE_NATIVE_CFLAGS=-march=x86-64-v3;-mtune=generic" -DXSPE_VK_LIMITS=spec -DXSPE_WITH_SDL3=OFF \
+    -DXSPE_CTIL_GPU_BACKENDS=none -DXSPE_CTIL_WORKERS="$(nproc)" -DXSPE_KIT_PARTS=1 -DXSPE_KIT_LTO=OFF -DXSPE_CTIL_CACHE=OFF \
+    -DXSPE_SEARCH_CACHE="$K/search" -DXSPE_SEARCH_CACHE_MAX=600 > configure.log 2>&1 || { tail -60 configure.log; exit 1; }
+  grep -iE 'plan set|the plan searches' configure.log
+  # the ctil that the job `ctil` made is taken as it is: its own rule leaves the build
+  python3 "$(dirname "$0")/ctil-given.py" kit-build/build.ninja || exit 1
+  mkdir -p kit-build/tools/ctil && cp ctil-bin/ctil kit-build/tools/ctil/ctil || exit 1
+}
+lower() { /usr/bin/time -f 'most memory: %M KB' -o kit-mem.txt ninja -C kit-build kit.c > kit-lower.log 2>&1; }
+configure
+# A tree that changes what a plan costs searches them all (half an hour), since a set may hide a cheaper one. Here only whether the kit lowers
+# counts: the set is taken all the same, as in a tree that knows no main to differ from. What fails so is lowered again with every plan searched
+main=$(git rev-parse -q --verify refs/remotes/origin/main) set=
+if [ -n "$GITHUB_ACTIONS" ] && [ -n "$main" ] && grep -q 'Plan set: none.*this tree changes it' configure.log; then
+  git update-ref -d refs/remotes/origin/main; set=", the plan set taken although the tree changes what plans cost"; configure
+fi
 c=$((SECONDS - t)); t=$SECONDS
-# the ctil that the job `ctil` made is taken as it is: its own rule leaves the build
-python3 "$(dirname "$0")/ctil-given.py" kit-build/build.ninja || exit 1
-mkdir -p kit-build/tools/ctil && cp ctil-bin/ctil kit-build/tools/ctil/ctil || exit 1
-/usr/bin/time -f 'most memory: %M KB' -o kit-mem.txt ninja -C kit-build kit.c > kit-lower.log 2>&1; r=$?
+lower; r=$?
+if [ $r != 0 ] && [ -n "$set" ]; then
+  echo "it does not lower with the plan set: once more, every plan searched"
+  git update-ref refs/remotes/origin/main "$main"; set=", every plan searched: it did not lower with the plan set"; configure; lower; r=$?
+fi
 l=$((SECONDS - t)); mem=$(sed -n 's/^most memory: \([0-9]*\) KB$/\1/p' kit-mem.txt)
-say="$machine $mode: $([ $r = 0 ] && echo "lowers, $(wc -c < kit-build/kit.c) bytes of C" || echo "**does not lower**"); configure $c s, lowering $l s, ctil's most memory $((${mem:-0} / 1024)) MiB, cache $(du -sm "$K" | cut -f1) MiB"
+say="$machine $mode: $([ $r = 0 ] && echo "lowers, $(wc -c < kit-build/kit.c) bytes of C" || echo "**does not lower**"); configure $c s, lowering $l s, ctil's most memory $((${mem:-0} / 1024)) MiB, cache $(du -sm "$K" | cut -f1) MiB$set"
 echo "$say"; echo "$say" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 if [ $r != 0 ]; then
   tail -60 kit-lower.log | cut -c1-600
