@@ -5,6 +5,7 @@
 # runs (ctil's run cache), search (the plan searches). No processor of a runner is in it: they differ from run to run.
 set -o pipefail
 machine=$1; shift
+case "$machine" in *+*) set -- "-DXSPE_MODE=${machine#*+}" "$@"; machine=${machine%%+*};; esac  # nx+lle: with its mode
 case "$machine" in ''|*[!a-z0-9_/.-]*) echo "'$machine' is no machine's name"; exit 2;; esac
 K=$HOME/tree; mkdir -p "$K"/{cpm,deps,cc,runs,search}
 t=$SECONDS

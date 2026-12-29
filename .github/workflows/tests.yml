@@ -55,7 +55,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 5  # with the five trees ten of the account's 20 machines, as a sweep: a landing's machines.yml waits behind each job in the line
+      max-parallel: 15  # our own fork: no landing waits here
       matrix:
         part: ${{ fromJSON(inputs.parts) }}
     steps:
@@ -80,7 +80,7 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 15
       matrix:
         part: ${{ fromJSON(inputs.trees) }}
     steps:
