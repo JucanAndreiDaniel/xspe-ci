@@ -2,7 +2,7 @@
 # Does every machine of scarletnx/xspe still load and lower? main with the given pull requests merged into it, in their order, checked by
 # xspe's own tools/ci/check-machines.py. Started by hand or by tools/land.sh; nothing is pushed, no secret is used, no game, firmware or
 # key is needed. Read: the run's conclusion, and the summary (which PR conflicts, which machine fails).
-# Five jobs side by side: the tree's list of cards and platforms (plain), its recompilers (rec), and every machine in every mode, as the machines
+# Six jobs side by side: the nx kit lowered whole (kit), the tree's list of cards and platforms (plain), its recompilers (rec), and every machine in every mode, as the machines
 # themselves name them (modes, in three parts, the largest machines dealt out first). They share nothing but ctil. The run
 # passes when all do. A tree whose check-machines.py has no --which, or a run with cases named, has it all in the first; one that does not know
 # the modes yet leaves theirs empty, and says so.
@@ -67,6 +67,84 @@ jobs:
           path: .ci
           persist-credentials: false
       - uses: ./.ci/.github/actions/ctil
+
+  # Does the largest kit still lower? check-machines loads and lowers each machine's own files; what only a whole kit reaches (the plans, the
+  # recompiler's emitters, the cached macros of all together) it does not see. nx in hle to kit.c, no C compiled (kit-lower.sh)
+  kit:
+    name: machines (kit)
+    needs: ctil
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: scarletnx/xspe
+          ref: main
+          fetch-depth: 0
+          filter: "blob:none"
+          persist-credentials: false
+
+      - name: The sum
+        env:
+          PRS: ${{ inputs.prs }}
+          BASE: ${{ inputs.base }}
+        run: |
+          case "$PRS$BASE" in *[!0-9a-f\ ]*) echo "prs or base holds something else than numbers" >> "$GITHUB_STEP_SUMMARY"; exit 2;; esac
+          git config user.name xspe-ci && git config user.email xspe-ci@localhost
+          # a commit that no branch holds (land.sh's own sum of the rebased pull requests, refs/land/...) is fetched by its name
+          [ -z "$BASE" ] || git cat-file -e "$BASE^{commit}" 2> /dev/null || git fetch -q origin "$BASE"
+          [ -z "$BASE" ] || git checkout -q --detach "$BASE"
+          echo "main $(git rev-parse --short=9 HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          for p in $PRS; do
+            git fetch -q origin "pull/$p/head"; h=$(git rev-parse --short=9 FETCH_HEAD)
+            if git merge -q --no-edit -m "sum: $p" FETCH_HEAD; then echo "#$p at $h" >> "$GITHUB_STEP_SUMMARY"
+            else echo "**#$p at $h conflicts:** $(git diff --name-only --diff-filter=U | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"; exit 3; fi
+          done
+
+      # with cases named only where the change reaches this kit
+      - name: Does the change reach this kit?
+        id: reach
+        env:
+          CASES: ${{ inputs.cases }}
+        run: |
+          if [ -z "$CASES" ] || git diff --name-only "$(git merge-base HEAD origin/main)" HEAD | grep -qE '^(src/(core|isel|rec|sys/nx)/|cmake/|tools/btil/)'; then
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          else echo "kit: nothing, the change does not reach nx" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - if: steps.reach.outputs.run
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: .ci
+          persist-credentials: false
+      - if: steps.reach.outputs.run
+        uses: ./.ci/.github/actions/ctil
+        with:
+          save-build-cache: 'false'
+
+      # the search cache: the solver's answers and the expansions of cached macros, each under the bytes of what it was made from
+      - if: steps.reach.outputs.run
+        id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/kit
+          key: kit1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: kit1-
+
+      - name: The nx kit lowers
+        if: steps.reach.outputs.run
+        run: |
+          names() { find ~/kit -type f -printf '%P %s\n' 2> /dev/null | sort | sha256sum; }; had=$(names)
+          nproc; free -m | sed -n 2p; r=0; .ci/kit-lower.sh nx hle || r=$?
+          [ "$(names)" = "$had" ] || echo "NEW_KEPT=1" >> "$GITHUB_ENV"
+          exit "$r"
+
+      # after a red run too: each entry is whole and under its own inputs
+      - if: always() && env.NEW_KEPT
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/kit
+          key: kit1-${{ github.run_id }}-${{ github.run_attempt }}
 
   machines:
     needs: ctil
