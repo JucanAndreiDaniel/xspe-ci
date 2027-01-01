@@ -11,8 +11,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04-arm, ubuntu-24.04]
-        machine: [ps1, ps2, ctr, gba, nds, nx]
+        include:
+          - { runner: ubuntu-24.04-arm, machine: n64 }
+          - { runner: ubuntu-24.04, machine: n64 }
+          - { runner: ubuntu-24.04, machine: dreamcast }
+          - { runner: ubuntu-24.04, machine: ngage }
+          - { runner: ubuntu-24.04, machine: psp }
     name: "${{ matrix.machine }} ${{ matrix.runner }}"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
