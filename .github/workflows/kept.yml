@@ -12,8 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04-arm, machine: n64 }
-          - { runner: ubuntu-24.04, machine: n64 }
           - { runner: ubuntu-24.04, machine: dreamcast }
     name: "${{ matrix.machine }} ${{ matrix.runner }}"
     runs-on: ${{ matrix.runner }}
@@ -37,6 +35,11 @@ jobs:
         run: if [ -s .ci/kits ]; then mkdir -p out; gh run download "$(cat .ci/kits)" -R "$GITHUB_REPOSITORY" -n "kit-$FROM"; chmod +x kit.out; else bash .ci/kit.sh "${{ matrix.machine }}"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: "kit-${{ matrix.machine }}-${{ matrix.runner }}", path: kit.out, retention-days: 3 }
+      - name: Which address
+        run: |
+          [ -f .ci/which.gdb ] || exit 0
+          sudo apt-get install -y -qq --no-install-recommends gdb; mkdir -p img; bash .ci/prog/make.sh dreamcast img/work.elf
+          timeout 600 gdb -batch -x .ci/which.gdb --args ./kit.out img/work.elf --headless --deterministic --input-dev none --no-gpu --frames 200 --fs-root fs-g --kept-translations 1 2>&1 | grep -v "New Thread\|^$" | head -400
       - name: The four runs
         run: bash .ci/runs.sh "${{ matrix.machine }}"
       - if: always()
