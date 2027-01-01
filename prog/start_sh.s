@@ -6,4 +6,4 @@ _start: mov.l   1f, r15
         nop
         .align  2
 1:      .long   0x8C800000
-2:      .long   _work
+2:      .long   work
