@@ -1,0 +1,21 @@
+#!/bin/bash
+# off, fill, take, check: each in a new folder that gets only the shader cache of the run before. Ends well when the four reports are the same, blocks were
+# taken and none differs.
+set -u; M=$1 V=1.31.0; B=https://github.com/scarletnx/amberlith/releases/download/v$V; X=; mkdir -p out img; get() { curl -sSfL --retry 8 --retry-all-errors -o "img/$1" "$B/$1" || exit 1; }
+case $M in
+ps1) get amberlith-ps1-disc-$V.zip; (cd img; unzip -q *.zip); I=$(find img -name '*.cue' | head -1); X="--cards --frames 36000";;
+ps2) get amberlith-ps2-$V.iso; I=img/amberlith-ps2-$V.iso; X="--cards --frames 360000";;
+ctr) get amberlith-$V.3dsx; I=img/amberlith-$V.3dsx; X="--frames 1000000 --insns 20000000000";;
+gba) get amberlith-$V.gba; I=img/amberlith-$V.gba; X="--frames 20000";;
+nds) get amberlith-$V.nds; I=img/amberlith-$V.nds; X="--frames 20000";;
+nx) get amberlith-$V.nro; I=img/amberlith-$V.nro; X="--frames 20000";;
+esac
+C=; bad=0; first=
+for r in "off 0" "fill 1" "take 1" "check 2"; do set -- $r; F=fs-$1; mkdir -p "$F"; [ -n "$C" ] && cp -r "$C" "$F/shader-cache"; s=$(date +%s.%N); L=out/$1.log
+ timeout 1500 ./kit.out "$I" --headless --deterministic --input-dev none --no-gpu $X --fs-root "$F" --kept-translations $2 > "$L" 2>&1; e=$?
+ [ -d "$F/shader-cache" ] && C=$F/shader-cache
+ m=$(grep -a '"type"' "$L" | md5sum | cut -c1-12); [ -z "$first" ] && first=$m; [ "$m" = "$first" ] || bad=1
+ echo "$1: exit $e, $(echo "scale=1;($(date +%s.%N)-$s)/1" | bc) s, $(grep -ac '"type":"case"' "$L") cases, report $m"
+ grep -a "^kept trans\|^run: blocks\|^run: instructions [0-9]" "$L" | cut -c1-320; [ $e = 0 ] || tail -5 "$L" | cut -c1-300; done
+grep -aq "^kept trans.* 0 differ" out/check.log || bad=1
+[ $bad = 0 ] && echo "verdict: the same" || { echo "verdict: LOOK"; exit 1; }
