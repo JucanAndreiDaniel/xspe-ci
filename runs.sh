@@ -17,5 +17,5 @@ for r in "off 0" "fill 1" "take 1" "check 2"; do set -- $r; F=fs-$1; mkdir -p "$
  m=$(grep -a '"type"' "$L" | md5sum | cut -c1-12); [ -z "$first" ] && first=$m; [ "$m" = "$first" ] || bad=1
  echo "$1: exit $e, $(echo "scale=1;($(date +%s.%N)-$s)/1" | bc) s, $(grep -ac '"type":"case"' "$L") cases, report $m"
  grep -a "^kept trans\|^run: blocks\|^run: instructions [0-9]" "$L" | cut -c1-320; [ $e = 0 ] || tail -5 "$L" | cut -c1-300; done
-grep -aq "^kept trans.* 0 differ" out/check.log || bad=1
+grep -aqE "^kept trans.* differ 0$" out/check.log && grep -aqE "disk, [1-9][0-9]* taken" out/take.log || bad=1
 [ $bad = 0 ] && echo "verdict: the same" || { echo "verdict: LOOK"; exit 1; }
