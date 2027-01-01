@@ -10,6 +10,7 @@ gba) get amberlith-$V.gba; I=img/amberlith-$V.gba; X="--frames 20000";;
 nds) get amberlith-$V.nds; I=img/amberlith-$V.nds; X="--frames 20000";;
 nx) get amberlith-$V.nro; I=img/amberlith-$V.nro; X="--frames 20000";;
 esac
+readelf -h kit.out | grep "Type:"; cat /proc/sys/kernel/randomize_va_space  # the image moves between the runs: DYN and 2
 C=; bad=0; first=
 for r in "off 0" "fill 1" "take 1" "check 2"; do set -- $r; F=fs-$1; mkdir -p "$F"; [ -n "$C" ] && cp -r "$C" "$F/shader-cache"; s=$(date +%s.%N); L=out/$1.log
  timeout 1500 ./kit.out "$I" --headless --deterministic --input-dev none --no-gpu $X --fs-root "$F" --kept-translations $2 > "$L" 2>&1; e=$?
