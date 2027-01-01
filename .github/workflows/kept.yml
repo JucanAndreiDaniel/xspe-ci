@@ -35,6 +35,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang-23 lld-23 llvm-23 ninja-build librsvg2-bin
       - name: The kit
         run: bash .ci/kit.sh "${{ matrix.machine }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "kit-${{ matrix.machine }}-${{ matrix.runner }}", path: kit.out, retention-days: 3 }
       - name: The four runs
         run: bash .ci/runs.sh "${{ matrix.machine }}"
       - if: always()
