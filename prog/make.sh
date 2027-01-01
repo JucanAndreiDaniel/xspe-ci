@@ -1,6 +1,6 @@
 #!/bin/bash
 # make.sh n64|dreamcast OUT: the program for it
-set -eu; cd "$(dirname "$0")"; M=$1 O=$(realpath -m "$2"); T=$(mktemp -d); P=/usr/lib/llvm-23/bin; [ -x $P/clang ] || P=/usr/bin
+set -eu; M=$1 O=$(realpath -m "$2"); cd "$(dirname "$0")"; T=$(mktemp -d); P=/usr/lib/llvm-23/bin; [ -x $P/clang ] || P=/usr/bin
 ld() { printf 'ENTRY(_start) SECTIONS { . = %s; .all : { *(.start) *(.text*) *(.rodata*) *(.data*) *(.sdata*) } .bss : { *(.bss*) *(.sbss*) *(COMMON) } /DISCARD/ : { *(.reginfo) *(.MIPS*) *(.pdr) *(.comment) *(.note*) *(.eh_frame) *(.gnu*) } }' "$1" > $T/l.ld; }
 if [ $M = n64 ]; then
  F="--target=mips-unknown-elf -mcpu=mips3 -mabi=32 -mno-abicalls -fno-pic -mfp32 -G0"; ld 0x80000400

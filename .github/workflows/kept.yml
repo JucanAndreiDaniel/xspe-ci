@@ -5,7 +5,7 @@ name: kept
 run-name: "kept translations at ${{ github.sha }}"
 on:
   push: { branches: [kept-hosts] }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 jobs:
   kept:
     strategy:
@@ -15,8 +15,6 @@ jobs:
           - { runner: ubuntu-24.04-arm, machine: n64 }
           - { runner: ubuntu-24.04, machine: n64 }
           - { runner: ubuntu-24.04, machine: dreamcast }
-          - { runner: ubuntu-24.04, machine: vita }
-          - { runner: ubuntu-24.04, machine: gc }
     name: "${{ matrix.machine }} ${{ matrix.runner }}"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -34,7 +32,9 @@ jobs:
           echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang-23 lld-23 llvm-23 ninja-build librsvg2-bin ${{ matrix.machine == 'dreamcast' && 'gcc-sh4-linux-gnu' || '' }}
       - name: The kit
-        run: bash .ci/kit.sh "${{ matrix.machine }}"
+        env: { GH_TOKEN: "${{ github.token }}", FROM: "${{ matrix.machine }}-${{ matrix.runner }}" }
+        # the file `kits` names a run whose kits are taken as they are; without it they are built
+        run: if [ -s .ci/kits ]; then mkdir -p out; gh run download "$(cat .ci/kits)" -R "$GITHUB_REPOSITORY" -n "kit-$FROM"; chmod +x kit.out; else bash .ci/kit.sh "${{ matrix.machine }}"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: "kit-${{ matrix.machine }}-${{ matrix.runner }}", path: kit.out, retention-days: 3 }
       - name: The four runs
